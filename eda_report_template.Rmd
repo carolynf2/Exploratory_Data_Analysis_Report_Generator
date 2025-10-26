@@ -1,0 +1,418 @@
+---
+title: "`r params$report_title`"
+date: "`r format(Sys.time(), '%B %d, %Y')`"
+output:
+  html_document:
+    toc: true
+    toc_float: true
+    toc_depth: 3
+    theme: cosmo
+    highlight: tango
+    code_folding: hide
+  pdf_document:
+    toc: true
+    toc_depth: 3
+params:
+  data: NULL
+  col_types: NULL
+  summary_stats: NULL
+  missingness: NULL
+  correlations: NULL
+  quality_flags: NULL
+  insights: NULL
+  plot_files: NULL
+  report_title: "Exploratory Data Analysis Report"
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = FALSE, warning = FALSE, message = FALSE, fig.align = "center")
+library(knitr)
+library(dplyr)
+library(ggplot2)
+library(kableExtra)
+
+# Extract parameters
+data <- params$data
+col_types <- params$col_types
+summary_stats <- params$summary_stats
+missingness <- params$missingness
+correlations <- params$correlations
+quality_flags <- params$quality_flags
+insights <- params$insights
+plot_files <- params$plot_files
+```
+
+<style>
+.quality-warning {
+  background-color: #fff3cd;
+  border-left: 4px solid #ffc107;
+  padding: 10px;
+  margin: 10px 0;
+}
+.quality-info {
+  background-color: #d1ecf1;
+  border-left: 4px solid #0dcaf0;
+  padding: 10px;
+  margin: 10px 0;
+}
+.insight-box {
+  background-color: #d4edda;
+  border-left: 4px solid #28a745;
+  padding: 10px;
+  margin: 10px 0;
+}
+</style>
+
+# Executive Summary
+
+This report presents a comprehensive exploratory data analysis of the provided dataset. The analysis includes data structure examination, missing value assessment, summary statistics, correlation analysis, and data quality checks.
+
+## Key Insights
+
+```{r insights}
+if (!is.null(insights) && length(insights) > 0) {
+  for (insight in insights) {
+    cat(paste0("<div class='insight-box'>", insight, "</div>\n\n"))
+  }
+} else {
+  cat("No insights generated.\n")
+}
+```
+
+---
+
+# Dataset Overview
+
+```{r dataset-info}
+info_df <- data.frame(
+  Metric = c("Number of Rows", "Number of Columns", "Numeric Variables",
+             "Categorical Variables", "Datetime Variables", "Text Variables", "Logical Variables"),
+  Value = c(nrow(data), ncol(data),
+            length(col_types$numeric), length(col_types$categorical),
+            length(col_types$datetime), length(col_types$text), length(col_types$logical))
+)
+
+kable(info_df, caption = "Dataset Summary") %>%
+  kable_styling(bootstrap_options = c("striped", "hover"), full_width = FALSE)
+```
+
+## Column Names by Type
+
+```{r column-names}
+type_list <- list(
+  "Numeric" = if(length(col_types$numeric) > 0) paste(col_types$numeric, collapse = ", ") else "None",
+  "Categorical" = if(length(col_types$categorical) > 0) paste(col_types$categorical, collapse = ", ") else "None",
+  "Datetime" = if(length(col_types$datetime) > 0) paste(col_types$datetime, collapse = ", ") else "None",
+  "Text" = if(length(col_types$text) > 0) paste(col_types$text, collapse = ", ") else "None",
+  "Logical" = if(length(col_types$logical) > 0) paste(col_types$logical, collapse = ", ") else "None"
+)
+
+type_df <- data.frame(
+  Type = names(type_list),
+  Columns = unlist(type_list)
+)
+
+kable(type_df, caption = "Variables by Data Type") %>%
+  kable_styling(bootstrap_options = c("striped", "hover"))
+```
+
+---
+
+# Missing Value Analysis
+
+```{r missingness-summary}
+missing_df <- do.call(rbind, lapply(names(missingness$by_column), function(col) {
+  data.frame(
+    Column = col,
+    Missing_Count = missingness$by_column[[col]]$missing_count,
+    Missing_Percent = missingness$by_column[[col]]$missing_percent
+  )
+}))
+
+# Sort by missing percentage descending
+missing_df <- missing_df %>% arrange(desc(Missing_Percent))
+
+# Show only columns with missing values
+missing_df_with_na <- missing_df %>% filter(Missing_Count > 0)
+
+if (nrow(missing_df_with_na) > 0) {
+  kable(head(missing_df_with_na, 20),
+        caption = "Top 20 Variables with Missing Values",
+        row.names = FALSE) %>%
+    kable_styling(bootstrap_options = c("striped", "hover")) %>%
+    row_spec(which(missing_df_with_na$Missing_Percent >= 50), background = "#ffcccc")
+} else {
+  cat("No missing values detected in the dataset.\n")
+}
+```
+
+```{r missing-plot, fig.width=10, fig.height=6}
+if (nrow(missing_df_with_na) > 0) {
+  top_missing <- head(missing_df_with_na, 20)
+
+  ggplot(top_missing, aes(x = reorder(Column, Missing_Percent), y = Missing_Percent)) +
+    geom_bar(stat = "identity", fill = "coral") +
+    geom_hline(yintercept = 50, linetype = "dashed", color = "red", linewidth = 1) +
+    coord_flip() +
+    theme_minimal() +
+    labs(title = "Missing Value Percentages",
+         subtitle = "Red line indicates 50% threshold",
+         x = "Variable", y = "Missing %") +
+    theme(plot.title = element_text(size = 14, face = "bold"))
+}
+```
+
+---
+
+# Summary Statistics
+
+## Numeric Variables
+
+```{r numeric-stats}
+if (length(summary_stats$numeric) > 0) {
+  numeric_df <- do.call(rbind, lapply(names(summary_stats$numeric), function(col) {
+    stats <- summary_stats$numeric[[col]]
+    data.frame(
+      Variable = col,
+      Count = stats$count,
+      Mean = stats$mean,
+      Median = stats$median,
+      SD = stats$sd,
+      Min = stats$min,
+      Max = stats$max,
+      Q25 = stats$q25,
+      Q75 = stats$q75,
+      Skewness = if(!is.null(stats$skewness)) stats$skewness else NA
+    )
+  }))
+
+  kable(numeric_df, caption = "Numeric Variable Statistics", digits = 3) %>%
+    kable_styling(bootstrap_options = c("striped", "hover"), font_size = 11) %>%
+    scroll_box(width = "100%", height = "400px")
+} else {
+  cat("No numeric variables in the dataset.\n")
+}
+```
+
+## Categorical Variables
+
+```{r categorical-stats}
+if (length(summary_stats$categorical) > 0) {
+  cat_df <- do.call(rbind, lapply(names(summary_stats$categorical), function(col) {
+    stats <- summary_stats$categorical[[col]]
+    data.frame(
+      Variable = col,
+      Count = stats$count,
+      Unique = stats$unique,
+      Mode = stats$mode,
+      Mode_Frequency = stats$mode_freq,
+      Mode_Percent = round((stats$mode_freq / stats$count) * 100, 1)
+    )
+  }))
+
+  kable(cat_df, caption = "Categorical Variable Statistics") %>%
+    kable_styling(bootstrap_options = c("striped", "hover")) %>%
+    scroll_box(width = "100%", height = "400px")
+} else {
+  cat("No categorical variables in the dataset.\n")
+}
+```
+
+## Datetime Variables
+
+```{r datetime-stats}
+if (length(summary_stats$datetime) > 0) {
+  dt_df <- do.call(rbind, lapply(names(summary_stats$datetime), function(col) {
+    stats <- summary_stats$datetime[[col]]
+    data.frame(
+      Variable = col,
+      Count = stats$count,
+      Min_Date = stats$min_date,
+      Max_Date = stats$max_date,
+      Range_Days = stats$range_days
+    )
+  }))
+
+  kable(dt_df, caption = "Datetime Variable Statistics") %>%
+    kable_styling(bootstrap_options = c("striped", "hover"))
+} else {
+  cat("No datetime variables in the dataset.\n")
+}
+```
+
+---
+
+# Correlation Analysis
+
+```{r correlation-heatmap, fig.width=10, fig.height=10}
+if (!is.null(plot_files) && "correlation_heatmap" %in% names(plot_files)) {
+  knitr::include_graphics(plot_files[["correlation_heatmap"]])
+}
+```
+
+## Top Positive Correlations
+
+```{r top-positive-cor}
+if (!is.null(correlations$top_positive) && nrow(correlations$top_positive) > 0) {
+  top_pos <- head(correlations$top_positive, 10)
+  kable(top_pos, caption = "Top 10 Positive Correlations", row.names = FALSE) %>%
+    kable_styling(bootstrap_options = c("striped", "hover"))
+} else {
+  cat("No significant positive correlations found.\n")
+}
+```
+
+## Top Negative Correlations
+
+```{r top-negative-cor}
+if (!is.null(correlations$top_negative) && nrow(correlations$top_negative) > 0) {
+  top_neg <- head(correlations$top_negative, 10)
+  kable(top_neg, caption = "Top 10 Negative Correlations", row.names = FALSE) %>%
+    kable_styling(bootstrap_options = c("striped", "hover"))
+} else {
+  cat("No significant negative correlations found.\n")
+}
+```
+
+---
+
+# Distribution Analysis
+
+## Numeric Variable Distributions
+
+```{r numeric-distributions, fig.width=8, fig.height=5, results='asis'}
+if (!is.null(plot_files) && length(col_types$numeric) > 0) {
+  for (col in col_types$numeric) {
+    hist_key <- paste0("hist_", col)
+    box_key <- paste0("box_", col)
+
+    if (hist_key %in% names(plot_files)) {
+      cat(paste0("\n### ", col, "\n\n"))
+      cat("<div style='display: flex; justify-content: space-around;'>\n")
+      cat(paste0("<img src='", plot_files[[hist_key]], "' width='48%'>\n"))
+      if (box_key %in% names(plot_files)) {
+        cat(paste0("<img src='", plot_files[[box_key]], "' width='48%'>\n"))
+      }
+      cat("</div>\n\n")
+    }
+  }
+}
+```
+
+## Categorical Variable Distributions
+
+```{r categorical-distributions, fig.width=8, fig.height=5, results='asis'}
+if (!is.null(plot_files) && length(col_types$categorical) > 0) {
+  for (col in col_types$categorical) {
+    bar_key <- paste0("bar_", col)
+
+    if (bar_key %in% names(plot_files)) {
+      cat(paste0("\n### ", col, "\n\n"))
+      cat(paste0("![", col, "](", plot_files[[bar_key]], ")\n\n"))
+    }
+  }
+}
+```
+
+---
+
+# Data Quality Report
+
+```{r quality-flags}
+if (!is.null(quality_flags) && length(quality_flags) > 0) {
+  for (flag in quality_flags) {
+    if (grepl("^WARNING:", flag)) {
+      cat(paste0("<div class='quality-warning'><strong>", flag, "</strong></div>\n\n"))
+    } else if (grepl("^INFO:", flag)) {
+      cat(paste0("<div class='quality-info'>", flag, "</div>\n\n"))
+    } else {
+      cat(paste0("<div class='quality-info'>", flag, "</div>\n\n"))
+    }
+  }
+} else {
+  cat("<div class='insight-box'><strong>No data quality issues detected.</strong></div>\n")
+}
+```
+
+---
+
+# Recommendations
+
+Based on the analysis, here are some recommendations:
+
+```{r recommendations}
+recommendations <- c()
+
+# Missing value recommendations
+high_missing_count <- length(missingness$high_missing_columns)
+all_missing_count <- length(missingness$all_missing_columns)
+
+if (all_missing_count > 0) {
+  recommendations <- c(recommendations,
+    paste("Consider removing", all_missing_count, "column(s) with 100% missing values"))
+}
+
+if (high_missing_count > 0) {
+  recommendations <- c(recommendations,
+    paste("Investigate", high_missing_count, "column(s) with >50% missing values - consider imputation or removal"))
+}
+
+# Correlation recommendations
+if (!is.null(correlations$top_positive) && nrow(correlations$top_positive) > 0) {
+  high_cor <- correlations$top_positive %>% filter(correlation > 0.9)
+  if (nrow(high_cor) > 0) {
+    recommendations <- c(recommendations,
+      paste("Found", nrow(high_cor), "variable pair(s) with very high correlation (>0.9) - consider removing redundant features"))
+  }
+}
+
+# Skewness recommendations
+skewed_vars <- c()
+for (col in col_types$numeric) {
+  if (!is.null(summary_stats$numeric[[col]]) && !is.null(summary_stats$numeric[[col]]$skewness)) {
+    if (abs(summary_stats$numeric[[col]]$skewness) > 2) {
+      skewed_vars <- c(skewed_vars, col)
+    }
+  }
+}
+if (length(skewed_vars) > 0) {
+  recommendations <- c(recommendations,
+    paste("Consider applying transformations (log, sqrt, box-cox) to", length(skewed_vars), "highly skewed variable(s)"))
+}
+
+# High cardinality recommendations
+high_card_vars <- c()
+for (col in col_types$categorical) {
+  if (!is.null(summary_stats$categorical[[col]])) {
+    if (summary_stats$categorical[[col]]$unique > 100) {
+      high_card_vars <- c(high_card_vars, col)
+    }
+  }
+}
+if (length(high_card_vars) > 0) {
+  recommendations <- c(recommendations,
+    paste("Consider grouping rare categories or encoding for", length(high_card_vars), "high-cardinality categorical variable(s)"))
+}
+
+if (length(recommendations) > 0) {
+  for (i in seq_along(recommendations)) {
+    cat(paste0(i, ". ", recommendations[i], "\n\n"))
+  }
+} else {
+  cat("No specific recommendations at this time. Dataset appears to be in good shape!\n")
+}
+```
+
+---
+
+# Technical Notes
+
+- **Analysis Date:** `r format(Sys.time(), '%Y-%m-%d %H:%M:%S')`
+- **R Version:** `r R.version.string`
+- **Number of Observations:** `r nrow(data)`
+- **Number of Variables:** `r ncol(data)`
+- **Report Format:** `r if(knitr::opts_knit$get("rmarkdown.pandoc.to") == "html") "HTML" else "PDF"`
+
+---
+
+*This report was automatically generated by the EDA Report Generator.*
